@@ -1,0 +1,76 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: smarttrade
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: smarttrade
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U smarttrade -d smarttrade"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6380:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      APP_ENV: test
+      JWT_SECRET_KEY: test-secret-key-longer-than-thirty-two-characters
+      DATABASE_URL: postgresql+asyncpg://smarttrade:test-only-password@localhost:5432/smarttrade
+      REDIS_URL: redis://localhost:6379/0
+      COOKIE_SECURE: "false"
+      RUN_SERVICE_INTEGRATION: "1"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.lock
+      - run: pip install pip-audit
+      - run: pip-audit -r requirements.lock
+      - run: ruff check --no-cache app migrations scripts tests
+      - run: pytest
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm audit --omit=dev
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - run: npm run build
+  infrastructure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose config --quiet
+      - run: docker compose build
+      - run: docker compose up -d --build
+      - run: curl --fail --retry 30 --retry-connrefused --retry-delay 2 http://localhost:8080/api/v1/ready
+      - run: docker compose exec -T backend alembic current
+      - run: docker compose down
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

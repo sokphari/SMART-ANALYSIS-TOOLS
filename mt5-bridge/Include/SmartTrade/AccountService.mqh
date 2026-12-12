@@ -1,0 +1,6 @@
+#ifndef SMARTTRADE_ACCOUNT_SERVICE_MQH
+#define SMARTTRADE_ACCOUNT_SERVICE_MQH
+#include "CandleService.mqh"
+string MaskLogin(long login){string raw=IntegerToString(login);if(StringLen(raw)<=4)return "****";return StringSubstr(raw,0,2)+"****"+StringSubstr(raw,StringLen(raw)-2);}
+bool SendAccount(){if(!EnableAccountSync)return true;string currency=AccountInfoString(ACCOUNT_CURRENCY);if(currency=="")return false;string body="{\"schema_version\":1,\"connection_id\":"+JsonQuote(ConnectionId)+",\"event_id\":"+JsonQuote(NewEventId())+",\"account_ref_masked\":"+JsonQuote(MaskLogin(AccountInfoInteger(ACCOUNT_LOGIN)))+",\"currency\":"+JsonQuote(currency)+",\"leverage\":"+IntegerToString((long)AccountInfoInteger(ACCOUNT_LEVERAGE))+",\"trade_mode\":"+JsonQuote(IntegerToString((int)AccountInfoInteger(ACCOUNT_TRADE_MODE)))+",\"balance\":"+JsonNumber(AccountInfoDouble(ACCOUNT_BALANCE),4)+",\"equity\":"+JsonNumber(AccountInfoDouble(ACCOUNT_EQUITY),4)+",\"margin\":"+JsonNumber(AccountInfoDouble(ACCOUNT_MARGIN),4)+",\"free_margin\":"+JsonNumber(AccountInfoDouble(ACCOUNT_MARGIN_FREE),4)+",\"margin_level\":"+JsonNumber(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL),4)+",\"observed_at\":"+JsonQuote(IsoUtc(TimeGMT()))+"}";string response;return HttpPost("/mt5/account",body,response);}
+#endif

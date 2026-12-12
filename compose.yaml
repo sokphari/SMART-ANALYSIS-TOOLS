@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-smarttrade}
+      POSTGRES_USER: ${POSTGRES_USER:-smarttrade}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-only-change-me}
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks: [internal]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks: [internal]
+  init:
+    build: ./backend
+    env_file: .env
+    command: ["sh", "-c", "alembic upgrade head && python -m scripts.seed"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: [internal]
+    restart: "no"
+  backend:
+    build: ./backend
+    env_file: .env
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks: [internal]
+    restart: unless-stopped
+  worker:
+    build: ./backend
+    env_file: .env
+    command: ["arq", "app.workers.settings.WorkerSettings"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    networks: [internal]
+    restart: unless-stopped
+  frontend:
+    build: ./frontend
+    environment:
+      NEXT_PUBLIC_API_URL: /api/v1
+    depends_on:
+      backend: {condition: service_healthy}
+    networks: [internal]
+    restart: unless-stopped
+  nginx:
+    image: nginx:1.30.8-alpine
+    ports: ["${NGINX_HTTP_PORT:-8080}:80"]
+    volumes: ["./infrastructure/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on: [frontend, backend]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks: [internal]
+    restart: unless-stopped
+volumes:
+  postgres_data:
+  redis_data:
+networks:
+  internal:
+    driver: bridge
